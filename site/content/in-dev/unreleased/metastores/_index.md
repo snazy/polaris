@@ -38,6 +38,7 @@ Polaris supports five metastore implementations and persistence backends:
 | MongoDB (NoSQL)   | `nosql`           | Ready to use  | Data is stored in a MongoDB database.                                                           |
 | Cassandra (NoSQL) | `nosql`           | Beta          | Data is stored in Apache Cassandra.                                                             |
 | DynamoDB (NoSQL)  | `nosql`           | Experimental  | Data is stored in Amazon DynamoDB.                                                              |
+| Bigtable (NoSQL)  | `nosql`           | Experimental  | Data is stored in Google Cloud Bigtable.                                                        |
 
 {{< alert warning >}}
 The default `in-memory` backend is **not suitable for production**. Data will be lost when the server restarts!
@@ -49,5 +50,6 @@ This section explains how to configure and use Polaris with the following backen
 - [NoSQL MongoDB](nosql-mongodb)
 - [NoSQL Cassandra](nosql-cassandra)
 - [NoSQL DynamoDB](nosql-dynamodb)
+- [NoSQL Bigtable](nosql-bigtable)
 
 To learn how the NoSQL metastore works under the hood, see [NoSQL Metastore Internals](nosql-internals).
