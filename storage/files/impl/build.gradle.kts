@@ -104,5 +104,28 @@ testing {
         implementation("org.apache.iceberg:iceberg-azure")
       }
     }
+
+    // Scale harness comparing purge approaches, not run via `check`, because the name contains
+    // "manualtest". Run: ./gradlew :polaris-storage-files-impl:scaleManualTest [-Pscale.xyz=...]
+    register<JvmTestSuite>("scaleManualTest") {
+      dependencies {
+        implementation(project(":polaris-storage-files-api"))
+        implementation(libs.guava)
+      }
+      targets.all {
+        testTask.configure {
+          val scaleProperties = providers.gradlePropertiesPrefixedBy("scale.")
+          val outputFile = layout.buildDirectory.file("scale-results.md")
+          jvmArgumentProviders.add(
+            CommandLineArgumentProvider {
+              scaleProperties.get().map { (k, v) -> "-D$k=$v" } +
+                "-Dscale.outputFile=${outputFile.get().asFile.absolutePath}"
+            },
+          )
+          testLogging { showStandardStreams = true }
+          outputs.upToDateWhen { false }
+        }
+      }
+    }
   }
 }
