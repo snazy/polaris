@@ -20,7 +20,7 @@
 package org.apache.polaris.storage.files.impl;
 
 import java.util.Map;
-import org.apache.iceberg.azure.adlsv2.ADLSFileIO;
+import org.apache.iceberg.azure.adlsv2.ADLSFileIOBridge;
 import org.apache.iceberg.io.FileIO;
 import org.apache.polaris.test.floci.az.FlociAzure;
 import org.apache.polaris.test.floci.az.FlociAzureAccess;
@@ -45,13 +45,22 @@ public class ITFileOperationsImplWithADLS extends BaseITFileOperationsImpl {
 
   @Override
   protected FileIO createFileIO() {
-    return new ADLSFileIO();
+    var serviceClient = flociAzureAccess.dfsServiceClient();
+    return ADLSFileIOBridge.withFileSystemClients(serviceClient::getFileSystemClient);
+  }
+
+  @Override
+  public FileIO initializedFileIO() {
+    // The file-system clients are fully configured, no properties needed.
+    return createFileIO();
   }
 
   @Override
   @Disabled(
-      "The emulator serves the ADLS v2 (DFS) list-paths endpoint only for '*.dfs.core.windows.net' "
-          + "host names, the path-style endpoint used here reaches the Blob API")
+      "The emulator does not return the 'creationTime' attribute when listing paths, "
+          + "ADLSFileIO.listPrefix() fails with a NullPointerException, "
+          + "see https://github.com/floci-io/floci-az/pull/855 and "
+          + "https://github.com/floci-io/floci-az/pull/856")
   public void icebergIntegration() throws Exception {
     super.icebergIntegration();
   }
