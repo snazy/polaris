@@ -40,6 +40,7 @@ jobs:
       docs: ${{ github.event_name != 'pull_request' || steps.filter.outputs.docs == 'true' }}
       changelog: ${{ github.event_name != 'pull_request' || steps.filter.outputs.changelog == 'true' }}
       build_logic: ${{ github.event_name != 'pull_request' || steps.filter.outputs.build_logic == 'true' }}
+      container_sbom: ${{ github.event_name != 'pull_request' || steps.filter.outputs.container_sbom == 'true' }}
     steps:
       - name: Checkout
         # Needed for git-based diffing below; the default GitHub-API-based mode of
@@ -119,6 +120,15 @@ jobs:
               - 'gradle/libs.versions.toml'
               # license-check-plugin tests use the license policy as a test resource
               - 'gradle/license-policy.json'
+            container_sbom:
+              - 'releasey/bin/attach-container-sboms.sh'
+              - 'releasey/libs/_container_sbom.sh'
+              - 'releasey/libs/_oras.sh'
+              - 'releasey/test/test-attach-container-sboms.sh'
+              - 'gradle/license-check-plugin/**'
+              - 'runtime/licensee.gradle.kts'
+              - 'runtime/server/src/main/docker/**'
+              - '.github/workflows/ci.yml'
             # 'some-with-excludes' makes exclusions final, so these generated-doc paths
             # can't be re-included within the 'backend'/'helm' filters above; they're
             # OR-ed into the job outputs instead (see `outputs:` above).
@@ -440,6 +450,54 @@ jobs:
           name: polaris-server-app
           path: runtime/server/build/quarkus-app
           retention-days: 1
+      - name: Upload server Quarkus SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: polaris-server-quarkus-sbom
+          path: runtime/server/build/quarkus-run-cyclonedx.json
+          retention-days: 1
+
+  container-sbom-test:
+    name: Container Image SBOM Test
+    needs:
+      - changes
+      - docker-image-build
+    if: needs.changes.outputs.container_sbom == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: *setup-java-vars
+      - name: Setup test environment
+        uses: $/.github/actions/setup-test-env
+      - name: Prepare Gradle build cache
+        uses: $/.github/actions/ci-incr-build-cache-prepare
+      - name: Download server app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: polaris-server-app
+          path: runtime/server/build/quarkus-app
+      - name: Download server Quarkus SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: polaris-server-quarkus-sbom
+          path: runtime/server/build
+      - name: Install ORAS
+        run: |
+          source releasey/libs/_oras.sh
+          mkdir -p "${RUNNER_TEMP}/oras"
+          install_oras "${RUNNER_TEMP}/oras"
+          echo "${RUNNER_TEMP}/oras" >> "${GITHUB_PATH}"
+      - name: Attach SBOMs to an image in a local registry
+        env: *gradle_env_vars
+        run: releasey/test/test-attach-container-sboms.sh
 
   docker-image-scan:
     name: Polaris Docker Image Scan

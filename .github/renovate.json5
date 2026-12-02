@@ -168,6 +168,20 @@
     }
   ],
 
+  customManagers: [
+    // ORAS release used by the release and CI workflows, pinned by the SHA-256 of the downloaded archive.
+    // The github-release-attachments datasource updates the SHA-256 together with the version.
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^releasey/libs/_oras\\.sh$/"],
+      matchStrings: [
+        "ORAS_VERSION=\"(?<currentValue>v[^\"]+)\"\\s+ORAS_SHA256=\"(?<currentDigest>[a-f0-9]{64})\"",
+      ],
+      datasourceTemplate: "github-release-attachments",
+      depNameTemplate: "oras-project/oras",
+    },
+  ],
+
   // Max 50 PRs in total, 5 per hour.
   // Renovate rebases PRs automatically when the renovate bot "visits" (scans) the repo, hence the hourly and
   // concurrent PRs limit.

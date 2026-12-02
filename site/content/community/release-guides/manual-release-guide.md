@@ -425,6 +425,17 @@ You can now publish Docker images on DockerHub:
 ./gradlew :polaris-admin:assemble :polaris-admin:quarkusAppPartsBuild --rerun -Dquarkus.container-image.build=true -Dquarkus.container-image.push=true -Dquarkus.docker.buildx.platform="linux/amd64,linux/arm64" -Dquarkus.container-image.tag=x.y.z
 ```
 
+Then attach a CycloneDX SBOM to the `linux/amd64` and `linux/arm64` manifests of both images.
+Run this from the same checkout, right after pushing the images, so that the SBOMs describe the pushed application.
+It requires `skopeo`, `jq`, `openssl`, `curl` and [ORAS](https://oras.land/); set `ORAS` to the ORAS executable if it is not `oras` on the `PATH`.
+
+```
+releasey/bin/attach-container-sboms.sh x.y.z
+```
+
+The script verifies the SBOM that Red Hat attests for the base image with Red Hat's release key before merging it into the image SBOMs.
+The attached SBOMs are not signed.
+
 ### Upload the documentation
 Now that the release artifacts have been published, the next step is to publish the associated documentation on the website.
 

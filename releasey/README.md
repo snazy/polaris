@@ -28,6 +28,9 @@ The scripts in this directory are:
 - Designed to work with specific workflow contexts and environment variables
 - Not intended for manual execution by release managers
 
+The exception is `bin/attach-container-sboms.sh`, which release managers also run for a manual release, as described in the manual release guide.
+`test/test-attach-container-sboms.sh` tests it against a local registry; the CI workflow runs it, and it also runs locally after `./gradlew :polaris-server:quarkusBuild`.
+
 ## Release Process Overview
 
 The Polaris release automation follows a structured workflow as illustrated in the flowchart below. The process involves both automated GitHub workflows and manual steps performed by release managers.
@@ -48,6 +51,7 @@ The release automation is implemented through the following GitHub workflows:
 4. **[Publish Release](../.github/workflows/release-4-publish-release.yml)** - Finalizes the release:
    - Creates a final release tag and GitHub release (artifacts downloaded from dist dev)
    - Publishes Docker images to Docker Hub
+   - Attaches SBOMs to the published Docker images
    - Releases the candidate repository on Nexus
    - Note: moving artifacts from `dist dev` to `dist release` and cleaning up superseded
      versions in `dist release` are performed manually by a PMC member after this workflow,
@@ -56,9 +60,15 @@ The release automation is implemented through the following GitHub workflows:
 
 ## Directory Structure
 
+- `bin/` - Scripts that are run on their own
+  - `attach-container-sboms.sh` - Attaches SBOMs to the published Docker images
+  - `build-helm-index.sh` - Rebuilds the Helm repository index
 - `libs/` - Shared library functions used across release scripts
   - `_constants.sh` - Common constants and configuration
+  - `_container_sbom.sh` - Container image and base image SBOM functions
   - `_exec.sh` - Command execution utilities
   - `_github.sh` - GitHub API interaction functions
   - `_log.sh` - Logging utilities
+  - `_oras.sh` - Pinned ORAS release and its installation
   - `_version.sh` - Version handling functions
+- `test/` - Tests of the scripts

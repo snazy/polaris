@@ -188,6 +188,7 @@ The final workflow to run is [`Release - 4 - Publish Release After Vote Success`
 * Verify that the release branch HEAD matches the last RC tag
 * Create a final release tag
 * Rebuild and publish Docker images to Docker Hub
+* Attach CycloneDX SBOMs to the `linux/amd64` and `linux/arm64` manifests of both Docker images, using `releasey/bin/attach-container-sboms.sh` (the SBOMs are not signed)
 * Create a Github release with the release artifacts (downloaded from dist dev)
 * Release the candidate repository on Apache Nexus
 

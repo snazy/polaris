@@ -259,6 +259,23 @@ jobs:
           ✅ Polaris Server and Admin Tool Docker images published to Docker Hub
           EOT
 
+      - name: Attach SBOMs to Docker images
+        # Needs the pushed images' manifest digests.
+        if: env.DRY_RUN == '0'
+        run: |
+          source "${LIBS_DIR}/_exec.sh"
+          source "${LIBS_DIR}/_oras.sh"
+
+          work_dir="$(mktemp -d)"
+          install_oras "${work_dir}"
+
+          export ORAS="${work_dir}/oras"
+          exec_process releasey/bin/attach-container-sboms.sh "${version_without_rc}"
+
+          cat <<EOT >> $GITHUB_STEP_SUMMARY
+          ✅ CycloneDX SBOMs attached to the linux/amd64 and linux/arm64 manifests of both Docker images
+          EOT
+
       - name: Create GitHub release with artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # zizmor: ignore[secrets-outside-env]

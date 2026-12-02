@@ -69,6 +69,19 @@ checksum.
 
 `V` is the Polaris version, `S` the Spark version and `C` the Scala version.
 
+The `apache/polaris` and `apache/polaris-admin-tool` Docker images have an SBOM attached to the
+manifest of each platform (`linux/amd64`, `linux/arm64`), as an OCI referrer with artifact type
+`application/vnd.cyclonedx+json`. For example, with [ORAS](https://oras.land/):
+
+```bash
+sbom=$(oras discover --platform linux/amd64 --artifact-type application/vnd.cyclonedx+json \
+  --format json docker.io/apache/polaris:${POLARIS_VERSION} | jq -r '.referrers[0].digest')
+oras pull --output . "docker.io/apache/polaris@${sbom}"
+```
+
+These SBOMs are not signed. They identify the image by its platform manifest digest, which you can
+compare with the digest of the image you pulled.
+
 To check that an SBOM belongs to the file you downloaded, verify its signature with a trusted
 Polaris release key, then compare the SHA-256 of the described file with the downloaded file:
 
@@ -103,6 +116,18 @@ the Spark client. They describe the bundle JAR with its SHA-256 and only the JAR
 actually included in the bundle, with their Maven coordinates. Because those JARs are not shipped
 as separate files, the SHA-256 of each original JAR is recorded in the property
 `distribution:input:sha256`.
+
+Each Docker image SBOM describes one platform of the image:
+
+- the image, with its platform manifest digest;
+- the server or admin tool as `polaris-server` or `polaris-admin`, like in the binary distribution
+  SBOMs, with the paths and SHA-256 of the files in the image;
+- the base image, with its platform manifest digest and the components from the CycloneDX SBOM that
+  Red Hat attests for it. The release workflow verifies Red Hat's signature of that SBOM before
+  including its components. The base image's Red Hat Enterprise Linux release is added as an
+  `operating-system` component and as the `distro` qualifier of the RPMs' package URLs, so that
+  vulnerability scanners can match the RPMs;
+- the other files Polaris adds, such as license files, with their SHA-256.
 
 The Python client wheel SBOM describes the wheel with its SHA-256 and the runtime dependencies that
 the wheel declares. The wheel does not contain those dependencies: the installer resolves them. The
