@@ -74,6 +74,13 @@ for a release (`stageSparkSboms`) is explicit.
   signatures are created by the same helpers as for the archives (`digestTaskOutputs`,
   `signTaskOutputs`). The finalize tasks depend on `checkDistributionLicenses`, which `check`
   runs anyway.
+- `:polaris-server:containerImageSbom` and `:polaris-admin:containerImageSbom` write
+  `runtime/APP/build/container-image-sbom/polaris-APP-OS-ARCH.cdx.json` for one platform of a
+  pushed container image. They are run by the release workflow after the push, with the properties
+  `containerImage` and `baseImage` (each `REPOSITORY@sha256:HEX` of the platform manifest),
+  `containerPlatform` (`linux/ARCH`) and `baseImageSbom` (the verified SBOM that the base image
+  publisher attests for `baseImage`). They read the existing `quarkus-app` directory and Quarkus
+  SBOM and do not depend on `quarkusBuild`, so they describe the outputs the image was built from.
 
 ## Spark bundle SBOMs
 
@@ -120,6 +127,31 @@ producer SBOMs with the built archive:
    the archive with its SHA-256. The composition is set to `unknown`.
 7. If `vexUrl` is set, a BOM-level `exploitability-statement` external reference to that URL is
    added. The referenced document is neither fetched nor hash-pinned.
+
+## Container image SBOMs
+
+`FinalizeContainerImageSbom` and `ContainerImageSbom` describe one platform of a container image:
+
+1. The application is projected as for the binary distribution (steps 2 to 5 above), with the
+   image paths that `src/main/docker/Dockerfile.jvm` copies to, such as `/deployments/lib/...`.
+   The admin tool's `quarkus-run.jar` is copied as `/deployments/polaris-admin-tool.jar`.
+   Component references get the prefix `urn:polaris:image:application:`.
+2. The base image becomes a `container` component, identified by its platform manifest digest. Its
+   components are those of the CycloneDX SBOM that the base image publisher attests, reduced to
+   type, name, version and package URL; components marked `build_dependency` are dropped. The
+   base image SBOM is not validated against a CycloneDX schema version: Red Hat publishes
+   CycloneDX 1.4 with additional fields. Verifying its signature is the release workflow's job.
+   The base image's Red Hat Enterprise Linux release, the version of its `redhat-release` package,
+   is added as an `operating-system` component named `redhat`, which depends on the RPMs. The RPMs'
+   package URLs get the `redhat` namespace, as in Red Hat's advisories, and a `distro` qualifier
+   such as `rhel-9.9`; the package URL as published is kept in the `distribution:base-image:purl`
+   property. Scanners need the release to match the RPMs: Trivy reads the `operating-system`
+   component, Grype the `distro` qualifier.
+3. `LICENSE`, `NOTICE` and any other copied file not claimed by the application are file
+   components with their SHA-256.
+4. The root component is the image with its platform manifest digest as SHA-256 and in its
+   `pkg:oci` package URL, with `arch`, `repository_url` and `tag` qualifiers. The composition is
+   set to `unknown`.
 
 ## Component layout
 
