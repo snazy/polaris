@@ -203,6 +203,23 @@ class TestMutableV2IndexImpl {
   }
 
   @Test
+  void convertsVersion1OnlyWhenModified() {
+    var source = source(100);
+    var version1 = source.serialize();
+    var index = MutableV2IndexImpl.fromVersion1(version1, INDEX_KEY_SERIALIZER);
+    assertThat(index.asKeyList()).containsExactlyElementsOf(source.asKeyList());
+    assertThat(index.serialize()).isEqualTo(version1);
+    assertThat(index.estimatedSerializedSize()).isEqualTo(version1.remaining());
+
+    index.put(key("new"), key("value"));
+    var output = index.serialize();
+    assertThat(output.get(0)).isEqualTo((byte) V2IndexFormat.VERSION);
+    var read = deserializeStoreIndex(output, INDEX_KEY_SERIALIZER, IndexAccess.READ_ONLY);
+    assertThat(read.asKeyList()).hasSize(101).containsAll(source.asKeyList());
+    assertThat(read.get(key("new"))).isEqualTo(key("value"));
+  }
+
+  @Test
   void copiesUnchangedBlocks() {
     var source = source(100);
     var bytes = writeV2(source, SMALL_BLOCKS);

@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import org.apache.polaris.persistence.nosql.api.index.IndexKey;
+import org.apache.polaris.persistence.nosql.api.index.IndexValueSerializer;
 import org.apache.polaris.persistence.nosql.api.obj.ObjRef;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -39,14 +40,18 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Changes are kept in an ordered map on top of the read-only base index, which is never
  * modified. Serialization copies the blocks of the base index without changes and re-encodes only
- * the blocks with changes, see {@link V2IndexWriter}. Without changes, the serialized form is the
- * serialized form of the base index.
+ * the blocks with changes, see {@link V2IndexWriter}. Until the index is modified, the serialized
+ * form is the original serialized form, which is a version 1 index for {@link #fromVersion1}.
  */
 final class MutableV2IndexImpl<V> implements IndexSpi<V> {
   /** A change, {@code element} is {@code null} for an entry that has been removed. */
   private record Change<V>(@Nullable InternalIndexElement<V> element) {}
 
   private final ReadOnlyV2IndexImpl<V> base;
+
+  /** The serialized form of the index before any modification. */
+  private final ByteBuffer original;
+
   private final V2IndexFormat.Options options;
   private final NavigableMap<IndexKey, Change<V>> changes = new TreeMap<>();
   private int count;
@@ -60,10 +65,27 @@ final class MutableV2IndexImpl<V> implements IndexSpi<V> {
   }
 
   MutableV2IndexImpl(ReadOnlyV2IndexImpl<V> base, V2IndexFormat.Options options) {
+    this(base, options, base.serialize());
+  }
+
+  private MutableV2IndexImpl(
+      ReadOnlyV2IndexImpl<V> base, V2IndexFormat.Options options, ByteBuffer original) {
     this.base = requireNonNull(base);
+    this.original = original;
     this.options = requireNonNull(options);
     this.count = base.count;
     this.objRef = base.getObjId();
+  }
+
+  /**
+   * Returns a modifiable version 2 view of a serialized version 1 index. The view serializes to the
+   * version 1 bytes until it is modified.
+   */
+  static <V> MutableV2IndexImpl<V> fromVersion1(
+      ByteBuffer serialized, IndexValueSerializer<V> serializer) {
+    var version1 = new ReadOnlyIndexImpl<>(serialized, serializer);
+    var base = new ReadOnlyV2IndexImpl<>(V2IndexWriter.write(version1, serializer), serializer);
+    return new MutableV2IndexImpl<>(base, V2IndexFormat.DEFAULT, version1.serialize());
   }
 
   private void changed() {
@@ -244,11 +266,17 @@ final class MutableV2IndexImpl<V> implements IndexSpi<V> {
 
   @Override
   public int estimatedSerializedSize() {
+    if (!modified) {
+      return original.remaining();
+    }
     return changes.isEmpty() ? base.estimatedSerializedSize() : prepare().serializedSize();
   }
 
   @Override
   public @NonNull ByteBuffer serialize() {
+    if (!modified) {
+      return original.duplicate();
+    }
     return changes.isEmpty() ? base.serialize() : prepare().serialize();
   }
 
