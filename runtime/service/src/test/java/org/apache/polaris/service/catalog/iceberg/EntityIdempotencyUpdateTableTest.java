@@ -18,8 +18,11 @@
  */
 package org.apache.polaris.service.catalog.iceberg;
 
+import static org.apache.iceberg.types.Types.NestedField.optional;
+import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.apache.polaris.service.admin.PolarisAuthzTestBase.SCHEMA;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import jakarta.ws.rs.core.Response;
 import java.nio.file.Path;
@@ -30,13 +33,17 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.apache.iceberg.MetadataUpdate;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.UpdateRequirement;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.rest.requests.CommitTransactionRequest;
 import org.apache.iceberg.rest.requests.CreateNamespaceRequest;
 import org.apache.iceberg.rest.requests.CreateTableRequest;
 import org.apache.iceberg.rest.requests.ImmutableRegisterTableRequest;
 import org.apache.iceberg.rest.requests.UpdateTableRequest;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
+import org.apache.iceberg.types.Types;
 import org.apache.polaris.core.admin.model.Catalog;
 import org.apache.polaris.core.admin.model.CatalogProperties;
 import org.apache.polaris.core.admin.model.CreateCatalogRequest;
@@ -62,6 +69,13 @@ public class EntityIdempotencyUpdateTableTest {
   private static final String NAMESPACE = "ns";
   private static final UUID IDEMPOTENCY_KEY =
       UUID.fromString("0190f7f4-21d9-7e8b-9c8a-3c4f0a3e8b21");
+
+  // The schema of a created table (fresh field IDs 1 and 2) plus one column.
+  private static final Schema SCHEMA_WITH_EXTRA_COLUMN =
+      new Schema(
+          required(1, "id", Types.IntegerType.get()),
+          required(2, "data", Types.StringType.get()),
+          optional(3, "extra", Types.StringType.get()));
 
   @Test
   void retryWithSameKeyReplaysWithoutReapplying(@TempDir Path tmpDir) {
@@ -163,6 +177,54 @@ public class EntityIdempotencyUpdateTableTest {
     assertThat(other.tableMetadata().properties()).containsEntry("p", "second");
   }
 
+  @Test
+  void commitTransactionRetryWithSameKeyDoesNotReapply(@TempDir Path tmpDir) {
+    TestServices services = newServicesWithIdempotency();
+    setUpCatalogAndNamespace(services, tmpDir);
+    TableIdentifier tableId =
+        TableIdentifier.of(Namespace.of(NAMESPACE), "tbl_" + UUID.randomUUID());
+    createTable(services, tableId.name());
+
+    CommitTransactionRequest request =
+        new CommitTransactionRequest(
+            List.of(
+                UpdateTableRequest.create(
+                    tableId,
+                    List.of(),
+                    List.of(new MetadataUpdate.SetProperties(Map.of("p", "v"))))));
+    commitTransaction(services, request, IDEMPOTENCY_KEY);
+    String versionAfterFirst = currentMetadataVersion(services, tableId);
+
+    // The resend carries the same key and payload and arrives after the first request was applied.
+    commitTransaction(services, request, IDEMPOTENCY_KEY);
+    assertThat(currentMetadataVersion(services, tableId)).isEqualTo(versionAfterFirst);
+  }
+
+  @Test
+  void commitTransactionRetryWithSameKeyDoesNotConflict(@TempDir Path tmpDir) {
+    TestServices services = newServicesWithIdempotency();
+    setUpCatalogAndNamespace(services, tmpDir);
+    TableIdentifier tableId =
+        TableIdentifier.of(Namespace.of(NAMESPACE), "tbl_" + UUID.randomUUID());
+    createTable(services, tableId.name());
+
+    CommitTransactionRequest request =
+        new CommitTransactionRequest(
+            List.of(
+                UpdateTableRequest.create(
+                    tableId,
+                    List.of(new UpdateRequirement.AssertCurrentSchemaID(0)),
+                    List.of(
+                        new MetadataUpdate.AddSchema(SCHEMA_WITH_EXTRA_COLUMN),
+                        new MetadataUpdate.SetCurrentSchema(-1)))));
+    commitTransaction(services, request, IDEMPOTENCY_KEY);
+
+    // The first request was applied, so its requirement no longer holds. The resend must not get a
+    // 409, which tells the client that the transaction failed.
+    assertThatCode(() -> commitTransaction(services, request, IDEMPOTENCY_KEY))
+        .doesNotThrowAnyException();
+  }
+
   private static LoadTableResponse updateTableProperties(
       TestServices services, TableIdentifier tableId, Map<String, String> properties, UUID key) {
     // Each call models a distinct HTTP request. In production every request gets a fresh
@@ -180,6 +242,17 @@ public class EntityIdempotencyUpdateTableTest {
         .catalogAdapter()
         .newHandler(services.securityContext(), CATALOG)
         .updateTable(tableId, request);
+  }
+
+  private static void commitTransaction(
+      TestServices services, CommitTransactionRequest request, UUID key) {
+    IdempotencyRequestContext context = services.idempotencyRequestContext();
+    context.clearPending();
+    context.setPendingKey(key);
+    services
+        .catalogAdapter()
+        .newHandler(services.securityContext(), CATALOG)
+        .commitTransaction(request);
   }
 
   private static String currentMetadataVersion(TestServices services, TableIdentifier tableId) {
