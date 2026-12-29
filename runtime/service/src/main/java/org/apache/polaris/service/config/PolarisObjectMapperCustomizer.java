@@ -18,41 +18,64 @@
  */
 package org.apache.polaris.service.config;
 
-import com.fasterxml.jackson.annotation.JsonAutoDetect;
-import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import io.quarkus.jackson.ObjectMapperCustomizer;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import io.quarkus.runtime.configuration.MemorySize;
+import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import org.apache.iceberg.catalog.Namespace;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.rest.RESTSerializers;
+import org.apache.polaris.service.http.IcebergJsonProvider;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Configures the {@link ObjectMapper} shared by everything except the Iceberg REST messages, which
+ * have their own in {@link IcebergJsonProvider}.
+ *
+ * <p>TODO Quarkus 4: implement {@code JsonMapperBuilderCustomizer} with Jackson 3 (de)serializers.
+ * Until then, nothing here applies to the {@code JsonMapper} that Quarkus uses for the REST APIs.
+ */
 @Singleton
-public class PolarisIcebergObjectMapperCustomizer implements ObjectMapperCustomizer {
+public class PolarisObjectMapperCustomizer {
 
-  private static final Logger LOGGER =
-      LoggerFactory.getLogger(PolarisIcebergObjectMapperCustomizer.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(PolarisObjectMapperCustomizer.class);
 
   private final long maxBodySize;
 
   @Inject
-  public PolarisIcebergObjectMapperCustomizer(
+  public PolarisObjectMapperCustomizer(
       @ConfigProperty(name = "quarkus.http.limits.max-body-size") String maxBodySize) {
     this.maxBodySize = MemorySize.of(maxBodySize).asLongValue();
   }
 
-  @Override
+  /**
+   * TODO Quarkus 4: remove once nothing injects a Jackson 2 {@link ObjectMapper} anymore. Quarkus
+   * only provides a Jackson 3 one.
+   */
+  @Produces
+  @Singleton
+  ObjectMapper jackson2ObjectMapper() {
+    ObjectMapper objectMapper = new ObjectMapper();
+    customize(objectMapper);
+    return objectMapper;
+  }
+
   public void customize(ObjectMapper objectMapper) {
-    objectMapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY);
     objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-    objectMapper.setPropertyNamingStrategy(new PropertyNamingStrategies.KebabCaseStrategy());
-    RESTSerializers.registerAll(objectMapper);
+    // Responses of the generic table and policy APIs contain these two Iceberg types.
+    objectMapper.registerModule(
+        new SimpleModule()
+            .addSerializer(Namespace.class, new RESTSerializers.NamespaceSerializer())
+            .addDeserializer(Namespace.class, new RESTSerializers.NamespaceDeserializer())
+            .addSerializer(TableIdentifier.class, new RESTSerializers.TableIdentifierSerializer())
+            .addDeserializer(
+                TableIdentifier.class, new RESTSerializers.TableIdentifierDeserializer()));
     Serializers.registerSerializers(objectMapper);
     objectMapper
         .getFactory()

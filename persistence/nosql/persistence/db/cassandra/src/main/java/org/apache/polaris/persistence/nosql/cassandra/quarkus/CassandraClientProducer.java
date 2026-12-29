@@ -148,7 +148,7 @@ class CassandraClientProducer {
     try {
       return new QuarkusTlsSslEngineFactory(
           tlsConfiguration.createSSLContext(),
-          tlsConfiguration.getSSLOptions(),
+          tlsConfiguration.getClientSSLOptions(),
           configuration.hostnameValidation());
     } catch (Exception e) {
       throw new IllegalStateException(
