@@ -30,6 +30,7 @@ public record CassandraBackendConfig(
     Duration dmlTimeout,
     DefaultConsistencyLevel consistencyLevel,
     DefaultConsistencyLevel serialConsistencyLevel,
+    boolean allowUnsafePaxosV1,
     boolean closeClient) {
   public CassandraBackendConfig {
     validateConsistencyLevels(consistencyLevel, serialConsistencyLevel);

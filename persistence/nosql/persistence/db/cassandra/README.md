@@ -55,9 +55,17 @@ also supports `SERIAL`. It controls reference reads and the Paxos phase of condi
 Reference reads resolve unfinished Paxos proposals before returning and are idempotent, allowing
 the driver to retry them. Object reads retain the regular consistency level.
 
-All Polaris instances accessing a realm must use compatible consistency settings. The default
+All Polaris instances must use compatible consistency settings. The default
 serial consistency confines Paxos to the local data center; selecting `SERIAL` alone does not
-establish support for writers in multiple data centers.
+establish support for writers in multiple data centers. Driver options that can send requests to
+another data center are rejected.
+
+Schema setup also verifies that Cassandra uses `paxos_variant: v2`. Cassandra nodes only report their
+own setting, so this covers the node that answers. If the setting cannot be read, the backend logs a
+warning. `polaris.persistence.nosql.cassandra.allow-unsafe-paxos-v1` allows `v1`, which is unsafe.
+The readiness check of the server opens the backend, so a server that cannot use Cassandra does not
+become ready.
+The test fixtures configure their Cassandra containers with `v2`.
 
 Reference creation, updates, and deletion all use lightweight transactions. Ordinary object
 writes and deletes are intended for immutable objects whose IDs are not reused. Mutable,
@@ -103,8 +111,11 @@ tables but deliberately does not create a keyspace, because replication strategy
 deployment decisions. The managed schema requires Cassandra 5.0 or later because it uses UCS;
 the public metastore documentation describes the Cassandra 4.x compatibility path.
 
-The server also calls schema setup during startup and creates missing tables. Run the Admin Tool
-from one administrative process and wait for schema initialization to finish before starting
-server replicas. `CREATE TABLE IF NOT EXISTS` does not make concurrent schema initialization safe
-on Cassandra versions before 6.0. With pre-created tables, server startup only validates the schema
-and does not require table-creation permissions. Realm deletion is not supported by this backend.
+The server also runs schema setup when its readiness check or a request first opens the backend, and
+then creates missing tables. Run the Admin Tool from one administrative process and wait for schema
+initialization to finish before starting server replicas. `CREATE TABLE IF NOT EXISTS` does not make
+concurrent schema initialization safe on Cassandra versions before 6.0. With pre-created tables, the
+server only validates the schema and does not require table-creation permissions.
+
+The backend cannot delete all data of a realm in one operation (`Backend.supportsRealmDeletion()`). The
+maintenance service deletes the data of purged realms while it scans the database.

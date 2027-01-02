@@ -46,9 +46,12 @@ import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.MAX_CONCURRENT_BATCH_READS;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.MAX_CONCURRENT_DELETES;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.MAX_CONCURRENT_STORES;
+import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.PAXOS_V1;
+import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.PAXOS_V2;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.SCAN_OBJS;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.SCAN_REFS;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.SELECT_BATCH_SIZE;
+import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.SELECT_PAXOS_VARIANT;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.STORE_OBJ;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.UPDATE_OBJ;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.UPDATE_REFERENCE_POINTER;
@@ -63,6 +66,7 @@ import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.DriverException;
 import com.datastax.oss.driver.api.core.DriverExecutionException;
 import com.datastax.oss.driver.api.core.DriverTimeoutException;
+import com.datastax.oss.driver.api.core.Version;
 import com.datastax.oss.driver.api.core.connection.ClosedConnectionException;
 import com.datastax.oss.driver.api.core.connection.HeartbeatException;
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -72,6 +76,9 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
+import com.datastax.oss.driver.api.core.loadbalancing.NodeDistance;
+import com.datastax.oss.driver.api.core.metadata.Metadata;
+import com.datastax.oss.driver.api.core.metadata.Node;
 import com.datastax.oss.driver.api.core.metadata.schema.KeyspaceMetadata;
 import com.datastax.oss.driver.api.core.metadata.schema.TableMetadata;
 import com.datastax.oss.driver.api.core.servererrors.QueryConsistencyException;
@@ -84,6 +91,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionStage;
@@ -107,8 +115,11 @@ import org.apache.polaris.persistence.nosql.api.ref.ImmutableReference;
 import org.apache.polaris.persistence.nosql.api.ref.Reference;
 import org.apache.polaris.persistence.nosql.impl.PersistenceImplementation;
 import org.jspecify.annotations.NonNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 final class CassandraBackend implements Backend {
+  private static final Logger LOGGER = LoggerFactory.getLogger(CassandraBackend.class);
 
   private final Map<String, PreparedStatement> statements = new ConcurrentHashMap<>();
   private final CqlSession session;
@@ -147,6 +158,8 @@ final class CassandraBackend implements Backend {
         "Cassandra Keyspace '%s' must exist, but does not exist.",
         config.keyspace());
 
+    checkPaxosVariant();
+
     createTableIfNotExists(
         keyspace.get(),
         TABLE_REFS,
@@ -165,7 +178,97 @@ final class CassandraBackend implements Backend {
             + " DDL timeout: "
             + config.ddlTimeout()
             + " DML timeout: "
-            + config.dmlTimeout());
+            + config.dmlTimeout()
+            + " local data center: "
+            + localDatacenters(metadata)
+            + " consistency level: "
+            + config.consistencyLevel()
+            + " serial consistency level: "
+            + config.serialConsistencyLevel());
+  }
+
+  /** The data center(s) that the driver sends requests to. */
+  private static String localDatacenters(Metadata metadata) {
+    return metadata.getNodes().values().stream()
+        .filter(node -> node.getDistance() == NodeDistance.LOCAL)
+        .map(Node::getDatacenter)
+        .filter(Objects::nonNull)
+        .distinct()
+        .sorted()
+        .collect(Collectors.joining(","));
+  }
+
+  /**
+   * Rejects Paxos variants that do not provide the guarantees that Polaris relies on.
+   *
+   * <p>Each Cassandra node only reports its own setting, so this checks just the node that answers.
+   * Checking all nodes would not be reliable, because a load balancer between Polaris and Cassandra
+   * can hide which node is queried.
+   */
+  private void checkPaxosVariant() {
+    ResultSet rs;
+    try {
+      rs =
+          session.execute(
+              SimpleStatement.builder(SELECT_PAXOS_VARIANT)
+                  .setTimeout(config.dmlTimeout())
+                  .setIdempotence(true)
+                  .build());
+    } catch (DriverException e) {
+      LOGGER.warn(
+          "Unable to verify that Cassandra uses 'paxos_variant: {}', which Polaris requires on all Cassandra nodes. "
+              + "If access is denied, grant it with: GRANT SELECT ON TABLE system_views.settings TO <role>. Cause: {}",
+          PAXOS_V2,
+          e.toString());
+      return;
+    }
+
+    var node = rs.getExecutionInfo().getCoordinator();
+    var row = rs.one();
+    if (row == null && isCassandra41OrLater(node)) {
+      // Cassandra 4.1 introduced this setting to choose between v1 and v2. Renamed settings are
+      // still listed under their old name. So if a later version does not have it, that choice was
+      // removed: v1 cannot be configured and there is nothing to check. Failing here would only
+      // prevent Polaris from working with that version.
+      LOGGER.info(
+          "Cassandra node {} does not have the setting 'paxos_variant', skipping the check.", node);
+      return;
+    }
+
+    // Versions before 4.1 do not have this setting either, but because they only implement v1.
+    var variant = row != null ? row.getString("value") : PAXOS_V1;
+    if (PAXOS_V2.equals(variant)) {
+      return;
+    }
+
+    // The node is only logged, because exception messages can reach unauthenticated clients.
+    LOGGER.warn(
+        "Cassandra node {} uses 'paxos_variant: {}', but Polaris requires 'paxos_variant: {}' on all Cassandra nodes.",
+        node,
+        variant,
+        PAXOS_V2);
+
+    var isV1 = PAXOS_V1.equals(variant);
+    if (isV1 && config.allowUnsafePaxosV1()) {
+      LOGGER.warn(
+          "Continuing with Paxos v1, because polaris.persistence.nosql.cassandra.allow-unsafe-paxos-v1 is set. "
+              + "This is UNSAFE: concurrent commits can overwrite each other while token ranges move.");
+      return;
+    }
+    throw new IllegalStateException(
+        format(
+            "Cassandra uses 'paxos_variant: %s', but Polaris requires 'paxos_variant: %s' on all Cassandra nodes. "
+                + "This requires Cassandra 4.1 or later.%s",
+            variant,
+            PAXOS_V2,
+            isV1
+                ? " To use v1 anyway, which is UNSAFE, set polaris.persistence.nosql.cassandra.allow-unsafe-paxos-v1=true."
+                : ""));
+  }
+
+  private static boolean isCassandra41OrLater(Node node) {
+    var version = node != null ? node.getCassandraVersion() : null;
+    return version != null && version.compareTo(Version.V4_1_0) >= 0;
   }
 
   private void createTableIfNotExists(

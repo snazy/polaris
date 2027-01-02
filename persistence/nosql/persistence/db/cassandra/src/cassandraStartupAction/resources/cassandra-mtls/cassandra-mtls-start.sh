@@ -41,4 +41,7 @@ replacement = """client_encryption_options:
 path.write_text(contents[:start] + replacement + contents[end:])
 PY
 
+# Polaris requires Paxos v2, but the configuration in the container image uses v1.
+echo 'paxos_variant: v2' >> /etc/cassandra/cassandra.yaml
+
 exec docker-entrypoint.sh cassandra -f

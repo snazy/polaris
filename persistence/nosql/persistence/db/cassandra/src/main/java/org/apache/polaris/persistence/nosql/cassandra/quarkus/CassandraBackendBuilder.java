@@ -44,6 +44,7 @@ class CassandraBackendBuilder implements BackendBuilder {
             config.dmlTimeout(),
             config.consistencyLevel(),
             config.serialConsistencyLevel(),
+            config.allowUnsafePaxosV1(),
             false);
     return new CassandraBackendFactory().buildBackend(backendConfig);
   }

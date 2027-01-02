@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
+import org.apache.polaris.persistence.nosql.api.backend.Backend;
 import org.apache.polaris.persistence.nosql.api.backend.BackendConfiguration;
 import org.apache.polaris.persistence.nosql.cassandra.CassandraBackendFactory;
 import org.eclipse.microprofile.health.HealthCheckResponse;
@@ -47,22 +48,27 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class CassandraQuarkusSupportTest {
+  private static final String UNAVAILABLE =
+      "Cassandra is unavailable or not supported, see the server log";
+
   private final BackendConfiguration backendConfiguration = mock(BackendConfiguration.class);
 
   private final Instance<CqlSession> cqlSession = mock();
 
   private final CqlSession session = mock(CqlSession.class);
-  private final CassandraAsyncReadinessHealthCheck healthCheck =
-      new CassandraAsyncReadinessHealthCheck(backendConfiguration, cqlSession);
+  private final Instance<Backend> backendInstance = mock();
+  private final Backend backend = mock(Backend.class);
 
   @BeforeEach
   void selectCassandra() {
     when(backendConfiguration.backend()).thenReturn(Optional.of(CassandraBackendFactory.NAME));
     when(cqlSession.isResolvable()).thenReturn(true);
     when(cqlSession.get()).thenReturn(session);
+    when(backendInstance.get()).thenReturn(backend);
   }
 
   @Test
@@ -85,12 +91,31 @@ class CassandraQuarkusSupportTest {
     assertThat(engine.getEnabledCipherSuites()).containsExactly(cipherSuite);
   }
 
+  @ParameterizedTest
+  @CsvSource({"nosql,", "nosql,MongoDb", "in-memory,Cassandra"})
+  void healthCheckIsSuccessfulNoOpWhenCassandraIsNotSelected(
+      String persistenceType, String backendName) {
+    when(backendConfiguration.backend()).thenReturn(Optional.ofNullable(backendName));
+
+    assertThat(checkHealth(persistenceType).getStatus()).isEqualTo(UP);
+    verifyNoInteractions(cqlSession, backendInstance);
+  }
+
   @Test
-  void healthCheckIsSuccessfulNoOpWhenCassandraIsNotSelected() {
-    when(backendConfiguration.backend()).thenReturn(Optional.empty());
+  void healthCheckReportsDownUntilBackendCanBeOpened() {
+    var result = CompletableFuture.completedFuture(nonemptyResult());
+    when(session.executeAsync("SELECT release_version FROM system.local")).thenReturn(result);
+    when(backend.type())
+        .thenThrow(new IllegalStateException("paxos_variant"))
+        .thenReturn(CassandraBackendFactory.NAME);
+
+    var response = checkHealth();
+
+    assertThat(response.getStatus()).isEqualTo(DOWN);
+    assertThat(response.getData()).contains(Map.of("reason", UNAVAILABLE));
+    verifyNoInteractions(session);
 
     assertThat(checkHealth().getStatus()).isEqualTo(UP);
-    verifyNoInteractions(cqlSession);
   }
 
   @Test
@@ -122,19 +147,30 @@ class CassandraQuarkusSupportTest {
 
   static Stream<Arguments> healthQueryResults() {
     var empty = mock(AsyncResultSet.class);
-    var nonempty = mock(AsyncResultSet.class);
-    when(nonempty.one()).thenReturn(mock(Row.class));
+    var nonempty = nonemptyResult();
     return Stream.of(
         Arguments.of(
-            CompletableFuture.failedFuture(new RuntimeException("unavailable")),
-            DOWN,
-            "Cassandra health query failed"),
+            CompletableFuture.failedFuture(new RuntimeException("unavailable")), DOWN, UNAVAILABLE),
         Arguments.of(
             CompletableFuture.completedFuture(empty), DOWN, "system.local returned no row"),
         Arguments.of(CompletableFuture.completedFuture(nonempty), UP, null));
   }
 
+  private static AsyncResultSet nonemptyResult() {
+    var result = mock(AsyncResultSet.class);
+    when(result.one()).thenReturn(mock(Row.class));
+    return result;
+  }
+
   private HealthCheckResponse checkHealth() {
-    return healthCheck.call().await().atMost(Duration.ofSeconds(5));
+    return checkHealth("nosql");
+  }
+
+  private HealthCheckResponse checkHealth(String persistenceType) {
+    return new CassandraAsyncReadinessHealthCheck(
+            persistenceType, backendConfiguration, cqlSession, backendInstance)
+        .call()
+        .await()
+        .atMost(Duration.ofSeconds(5));
   }
 }

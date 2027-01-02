@@ -125,7 +125,13 @@ public interface CassandraConfiguration {
   @WithName("auth.authorization-id")
   Optional<String> authAuthorizationId();
 
-  /** Additional Cassandra Java driver options, keyed by their exact driver option paths. */
+  /**
+   * Additional Cassandra Java driver options, keyed by their exact driver option paths.
+   *
+   * <p>Options that can send requests to another Cassandra data center are rejected: {@code
+   * basic.load-balancing-policy.class} and all options under {@code
+   * advanced.load-balancing-policy.dc-failover}.
+   */
   @WithName("driver")
   Map<String, @WithConverter(DriverOptionValueConverter.class) String> driverOptions();
 
@@ -146,9 +152,9 @@ public interface CassandraConfiguration {
    * values are {@code LOCAL_QUORUM}, {@code QUORUM}, and {@code ALL}; weaker levels do not ensure
    * quorum overlap.
    *
-   * <p>All Polaris instances accessing a realm must use compatible consistency settings. The
-   * default serial consistency confines Paxos to the local data center; selecting {@code SERIAL}
-   * alone does not establish support for writers in multiple data centers.
+   * <p>All Polaris instances must use compatible consistency settings. The default serial
+   * consistency confines Paxos to the local data center; selecting {@code SERIAL} alone does not
+   * establish support for writers in multiple data centers.
    */
   @WithDefault("LOCAL_QUORUM")
   DefaultConsistencyLevel consistencyLevel();
@@ -158,12 +164,29 @@ public interface CassandraConfiguration {
    * LOCAL_SERIAL} or {@code SERIAL}. Reference reads resolve unfinished Paxos proposals before
    * returning.
    *
-   * <p>All Polaris instances accessing a realm must use compatible consistency settings. The
-   * default serial consistency confines Paxos to the local data center; selecting {@code SERIAL}
-   * alone does not establish support for writers in multiple data centers.
+   * <p>All Polaris instances must use compatible consistency settings. The default serial
+   * consistency confines Paxos to the local data center; selecting {@code SERIAL} alone does not
+   * establish support for writers in multiple data centers.
    */
   @WithDefault("LOCAL_SERIAL")
   DefaultConsistencyLevel serialConsistencyLevel();
+
+  /**
+   * Whether to use Cassandra even though it is configured with its original Paxos implementation,
+   * {@code paxos_variant: v1}.
+   *
+   * <p>Enabling this option is unsafe and not recommended. Polaris relies on Cassandra's
+   * lightweight transactions for every commit. With {@code v1}, which is Cassandra's default, they
+   * are not guaranteed to be linearizable while token ranges move, for example when nodes are
+   * added, removed, or replaced. Concurrent commits could then overwrite each other.
+   *
+   * <p>Set {@code paxos_variant: v2} on all Cassandra nodes instead. Use this option only to keep
+   * an existing deployment running until its cluster has been switched to {@code v2}. Other Paxos
+   * variants are always rejected.
+   */
+  @WithName("allow-unsafe-paxos-v1")
+  @WithDefault("false")
+  boolean allowUnsafePaxosV1();
 
   /** Timeout used when creating tables. */
   @WithDefault(DEFAULT_DDL_TIMEOUT)
@@ -216,6 +239,12 @@ public interface CassandraConfiguration {
     @Value.Default
     default DefaultConsistencyLevel serialConsistencyLevel() {
       return DefaultConsistencyLevel.LOCAL_SERIAL;
+    }
+
+    @Override
+    @Value.Default
+    default boolean allowUnsafePaxosV1() {
+      return false;
     }
 
     @Override

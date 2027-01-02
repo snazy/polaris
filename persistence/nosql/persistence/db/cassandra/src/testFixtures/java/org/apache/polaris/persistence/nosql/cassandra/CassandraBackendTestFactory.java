@@ -51,6 +51,7 @@ public class CassandraBackendTestFactory implements BackendTestFactory {
   public static final String NAME = CassandraBackendFactory.NAME;
 
   private final Duration timeout;
+  private final String paxosVariant;
 
   private CassandraContainer container;
   private String localDc;
@@ -58,8 +59,14 @@ public class CassandraBackendTestFactory implements BackendTestFactory {
   private int port;
 
   public CassandraBackendTestFactory() {
+    // Polaris requires v2, but the configuration in the container image uses v1.
+    this("v2");
+  }
+
+  CassandraBackendTestFactory(String paxosVariant) {
     // Increase some timeouts to avoid flakiness
     this.timeout = Duration.ofSeconds(15);
+    this.paxosVariant = paxosVariant;
   }
 
   @Override
@@ -145,6 +152,12 @@ public class CassandraBackendTestFactory implements BackendTestFactory {
     for (var retry = 0; ; retry++) {
       var c = new CassandraContainer(dockerImageName).withLogConsumer(new Slf4jLogConsumer(LOGGER));
       c.withEnv("JVM_OPTS", JVM_OPTS_TEST);
+      c.withCommand(
+          "bash",
+          "-c",
+          format(
+              "echo 'paxos_variant: %s' >> /etc/cassandra/cassandra.yaml && exec docker-entrypoint.sh cassandra -f",
+              paxosVariant));
       containerNetworkId.ifPresent(c::withNetworkMode);
       try {
         c.start();

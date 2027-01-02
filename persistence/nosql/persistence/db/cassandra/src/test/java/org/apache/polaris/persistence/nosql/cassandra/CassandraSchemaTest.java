@@ -25,14 +25,14 @@ import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.CQL_COL_REF_PREVIOUS;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.EXPECTED_OBJ_COLUMNS;
 import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.EXPECTED_REF_COLUMNS;
+import static org.apache.polaris.persistence.nosql.cassandra.CassandraConstants.SELECT_PAXOS_VARIANT;
 import static org.apache.polaris.persistence.nosql.impl.Identifiers.TABLE_OBJS;
 import static org.apache.polaris.persistence.nosql.impl.Identifiers.TABLE_REFS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,12 +40,20 @@ import static org.mockito.Mockito.when;
 import com.datastax.oss.driver.api.core.CqlIdentifier;
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
+import com.datastax.oss.driver.api.core.Version;
+import com.datastax.oss.driver.api.core.cql.ExecutionInfo;
+import com.datastax.oss.driver.api.core.cql.ResultSet;
+import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
+import com.datastax.oss.driver.api.core.cql.Statement;
+import com.datastax.oss.driver.api.core.loadbalancing.NodeDistance;
 import com.datastax.oss.driver.api.core.metadata.Metadata;
+import com.datastax.oss.driver.api.core.metadata.Node;
 import com.datastax.oss.driver.api.core.metadata.schema.ClusteringOrder;
 import com.datastax.oss.driver.api.core.metadata.schema.ColumnMetadata;
 import com.datastax.oss.driver.api.core.metadata.schema.KeyspaceMetadata;
 import com.datastax.oss.driver.api.core.metadata.schema.TableMetadata;
+import com.datastax.oss.driver.api.core.servererrors.UnauthorizedException;
 import com.datastax.oss.driver.api.core.type.DataTypes;
 import java.time.Duration;
 import java.util.HashMap;
@@ -53,27 +61,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CassandraSchemaTest {
   private final CqlSession session = mock(CqlSession.class);
   private final Metadata metadata = mock(Metadata.class);
   private final KeyspaceMetadata keyspace = mock(KeyspaceMetadata.class);
+  private final ResultSet paxosResult = mock(ResultSet.class);
   private final Map<CqlIdentifier, ColumnMetadata> refColumns = columns(EXPECTED_REF_COLUMNS);
   private final TableMetadata refs = table(refColumns, List.of(CQL_COL_REALM, CQL_COL_REF_NAME));
-  private final CassandraBackend backend =
-      new CassandraBackend(
-          new CassandraBackendConfig(
-              session,
-              "polaris",
-              Duration.ofSeconds(5),
-              Duration.ofSeconds(3),
-              DefaultConsistencyLevel.LOCAL_QUORUM,
-              DefaultConsistencyLevel.LOCAL_SERIAL,
-              false));
+  private final CassandraBackend backend = backend(false);
 
   @BeforeEach
   void existingSchema() {
@@ -83,6 +86,7 @@ class CassandraSchemaTest {
     when(keyspace.getTable(TABLE_REFS)).thenReturn(Optional.of(refs));
     var objs = table(columns(EXPECTED_OBJ_COLUMNS), List.of(CQL_COL_REALM, CQL_COL_OBJ_KEY));
     when(keyspace.getTable(TABLE_OBJS)).thenReturn(Optional.of(objs));
+    paxosVariant("v2");
   }
 
   @Test
@@ -90,7 +94,88 @@ class CassandraSchemaTest {
     assertThat(backend.setupSchema())
         .hasValueSatisfying(info -> assertThat(info).contains("polaris"));
 
-    verify(session, never()).execute(any(SimpleStatement.class));
+    verifyDdlStatements(0);
+  }
+
+  @Test
+  void schemaInfoContainsLocalDataCenterAndConsistencyLevels() {
+    var local = node("dc1", NodeDistance.LOCAL);
+    var otherLocal = node("dc1", NodeDistance.LOCAL);
+    var remote = node("dc2", NodeDistance.IGNORED);
+    when(metadata.getNodes())
+        .thenReturn(
+            Map.of(new UUID(0, 1), local, new UUID(0, 2), otherLocal, new UUID(0, 3), remote));
+
+    assertThat(backend.setupSchema())
+        .hasValueSatisfying(info ->
+            assertThat(info)
+                .contains("local data center: dc1 ")
+                .contains(" consistency level: LOCAL_QUORUM")
+                .contains("serial consistency level: LOCAL_SERIAL"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "v1,false",
+    "v1_without_linearizable_reads_or_rejected_writes,false",
+    "v1_without_linearizable_reads_or_rejected_writes,true",
+    "v2_without_linearizable_reads,false",
+    "v2_without_linearizable_reads,true",
+    "v2_without_linearizable_reads_or_rejected_writes,false",
+    "v2_without_linearizable_reads_or_rejected_writes,true"
+  })
+  void unsupportedPaxosVariantIsRejected(String variant, boolean allowUnsafePaxosV1) {
+    paxosVariant(variant);
+    when(keyspace.getTable(anyString())).thenReturn(Optional.empty());
+
+    assertThatIllegalStateException()
+        .isThrownBy(backend(allowUnsafePaxosV1)::setupSchema)
+        .withMessageContaining("'paxos_variant: " + variant + "'")
+        .withMessageContaining("requires 'paxos_variant: v2'")
+        .satisfies(e ->
+            assertThat(e.getMessage().contains("allow-unsafe-paxos-v1"))
+                .isEqualTo("v1".equals(variant)));
+    verifyDdlStatements(0);
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"3.11.19", "4.0.21"})
+  void missingPaxosVariantSettingIsRejectedAsV1(String cassandraVersion) {
+    missingPaxosVariant(cassandraVersion);
+
+    assertThatIllegalStateException()
+        .isThrownBy(backend::setupSchema)
+        .withMessageContaining("'paxos_variant: v1'")
+        .withMessageContaining("allow-unsafe-paxos-v1");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"4.1.0", "6.0-alpha2", "7.0.0"})
+  void missingPaxosVariantSettingIsAcceptedForLaterVersions(String cassandraVersion) {
+    missingPaxosVariant(cassandraVersion);
+
+    assertThat(backend.setupSchema()).isPresent();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void paxosV1IsAcceptedWhenAllowed(boolean settingExists) {
+    if (settingExists) {
+      paxosVariant("v1");
+    } else {
+      missingPaxosVariant("4.0.21");
+    }
+
+    assertThat(backend(true).setupSchema()).isPresent();
+  }
+
+  @Test
+  void unreadablePaxosVariantIsAccepted() {
+    when(session.execute(paxosQuery()))
+        .thenThrow(new UnauthorizedException(mock(Node.class), "no SELECT permission"));
+
+    assertThat(backend.setupSchema()).isPresent();
   }
 
   @Test
@@ -100,7 +185,7 @@ class CassandraSchemaTest {
     assertThatIllegalStateException()
         .isThrownBy(backend::setupSchema)
         .withMessageContaining("Keyspace 'polaris' must exist");
-    verify(session, never()).execute(any(SimpleStatement.class));
+    verifyDdlStatements(0);
   }
 
   @Test
@@ -109,7 +194,7 @@ class CassandraSchemaTest {
 
     backend.setupSchema();
 
-    verify(session, times(2)).execute(any(SimpleStatement.class));
+    verifyDdlStatements(2);
   }
 
   @ParameterizedTest
@@ -141,7 +226,58 @@ class CassandraSchemaTest {
     assertThatIllegalStateException()
         .isThrownBy(backend::setupSchema)
         .withMessageContaining(message);
-    verify(session, never()).execute(any(SimpleStatement.class));
+    verifyDdlStatements(0);
+  }
+
+  private CassandraBackend backend(boolean allowUnsafePaxosV1) {
+    return new CassandraBackend(
+        new CassandraBackendConfig(
+            session,
+            "polaris",
+            Duration.ofSeconds(5),
+            Duration.ofSeconds(3),
+            DefaultConsistencyLevel.LOCAL_QUORUM,
+            DefaultConsistencyLevel.LOCAL_SERIAL,
+            allowUnsafePaxosV1,
+            false));
+  }
+
+  private void paxosVariant(String variant) {
+    var row = mock(Row.class);
+    when(row.getString("value")).thenReturn(variant);
+    when(paxosResult.one()).thenReturn(row);
+    when(paxosResult.getExecutionInfo()).thenReturn(mock(ExecutionInfo.class));
+    when(session.execute(paxosQuery())).thenReturn(paxosResult);
+  }
+
+  private void missingPaxosVariant(String cassandraVersion) {
+    var node = mock(Node.class);
+    when(node.getCassandraVersion()).thenReturn(Version.parse(cassandraVersion));
+    var executionInfo = mock(ExecutionInfo.class);
+    when(executionInfo.getCoordinator()).thenReturn(node);
+    when(paxosResult.one()).thenReturn(null);
+    when(paxosResult.getExecutionInfo()).thenReturn(executionInfo);
+  }
+
+  private void verifyDdlStatements(int count) {
+    verify(session, times(count))
+        .execute(argThat((Statement<?> statement) -> !isPaxosQuery(statement)));
+  }
+
+  private static SimpleStatement paxosQuery() {
+    return argThat(CassandraSchemaTest::isPaxosQuery);
+  }
+
+  private static boolean isPaxosQuery(Statement<?> statement) {
+    return statement instanceof SimpleStatement simple
+        && SELECT_PAXOS_VARIANT.equals(simple.getQuery());
+  }
+
+  private static Node node(String datacenter, NodeDistance distance) {
+    var node = mock(Node.class);
+    when(node.getDatacenter()).thenReturn(datacenter);
+    when(node.getDistance()).thenReturn(distance);
+    return node;
   }
 
   private static Map<CqlIdentifier, ColumnMetadata> columns(Set<CqlColumn> definitions) {

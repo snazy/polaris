@@ -616,6 +616,7 @@ class CassandraBackendTest {
             Duration.ofSeconds(3),
             consistency,
             serialConsistency,
+            false,
             false));
   }
 

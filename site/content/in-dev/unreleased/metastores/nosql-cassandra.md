@@ -26,6 +26,14 @@ weight: 300
 The Cassandra backend is currently in **beta**.
 {{< /alert >}}
 
+{{< alert important >}}
+Polaris only works reliably with Cassandra if both of these requirements are met:
+
+- All Polaris instances use the same, single [active Cassandra data center](#one-active-data-center).
+- All Cassandra nodes are configured with [`paxos_variant: v2`](#paxos-variant), which is not
+  Cassandra's default.
+{{< /alert >}}
+
 The Cassandra backend stores Polaris metadata in Apache Cassandra and uses the Apache Cassandra
 Java driver directly. Polaris configures the driver from its normal configuration sources, as
 described below. The driver's own configuration files, such as the `application.conf` that
@@ -43,6 +51,9 @@ polaris.persistence.nosql.cassandra.driver.basic.contact-points=cassandra-1.exam
 polaris.persistence.nosql.cassandra.driver.basic.load-balancing-policy.local-datacenter=dc1
 polaris.persistence.nosql.cassandra.keyspace=polaris
 ```
+
+The Polaris server only becomes ready if it can use Cassandra. Its readiness endpoint,
+`/q/health/ready`, otherwise reports the server as down, and the server logs the reason.
 
 For plaintext username/password authentication, configure both properties. Polaris uses its
 default authentication provider automatically:
@@ -65,6 +76,109 @@ and naming settings.
 Native authentication options cannot be combined with Polaris authentication settings, and native
 TLS options cannot be combined with a named Quarkus TLS configuration.
 
+## One active data center
+
+A Polaris deployment supports one active Cassandra data center, which all of its instances must use.
+Other data centers can serve as passive replicas. With the default consistency levels, lightweight
+transactions are only coordinated within one data center. If Polaris wrote through two data centers,
+two conflicting commits could both succeed. Asynchronous replication between data centers can also
+expose a reference before the objects it points to arrive.
+
+Polaris rejects the Java-driver options that can send requests to another data center:
+`basic.load-balancing-policy.class` and all options under
+`advanced.load-balancing-policy.dc-failover`. It cannot detect the following mistakes:
+
+- Polaris instances with different `local-datacenter` values. Use the same value for all servers and
+  the Admin Tool. Each instance logs its local data center and consistency levels when it opens
+  the metastore.
+- A load balancer that distributes connections across Cassandra nodes in several data centers.
+
+To move Polaris to another data center:
+
+1. Stop all Polaris instances, including maintenance jobs.
+2. Run `nodetool repair --full -pr <keyspace>` on every node in **all** data centers, and check that it
+   succeeds. This completes unfinished transactions and copies missing data.
+3. Start Polaris with the new `local-datacenter` and contact points.
+
+If the old data center is lost, commits that were not replicated yet are lost, too.
+
+## Paxos variant
+
+Polaris relies on Cassandra's lightweight transactions for every commit. With Cassandra's default,
+`paxos_variant: v1`, they are not guaranteed to be linearizable while token ranges move, for
+example when nodes are added, removed, or replaced. Polaris therefore requires `v2`, which is
+available in Cassandra 4.1 and later. Set it in `cassandra.yaml` on **all** Cassandra nodes before
+using the backend:
+
+```yaml
+paxos_variant: v2
+```
+
+To switch an existing cluster:
+
+1. Ensure that all nodes run the same Cassandra version, 4.1 or later. Do not add, remove, or replace
+   nodes until the switch is complete.
+2. Run `nodetool repair --full -pr` on each node.
+3. Set `paxos_variant: v2` on each node with a rolling restart.
+
+The setting applies to all applications that use the cluster. Polaris can keep running during the
+switch. However, a Polaris instance that is started during the switch only becomes ready once a node
+that already uses `v2` answers the check. To avoid this, set `allow-unsafe-paxos-v1=true` as described
+below, and remove it afterwards.
+
+Polaris reads the setting from `system_views.settings` when it opens the metastore. If it is not `v2`,
+the server does not become ready, and all requests and Admin Tool commands that need the metastore
+fail. This check has two limits:
+
+- Each Cassandra node only reports its own setting. Polaris only checks the node that answers, and
+  repeats a failed check, usually with another node. The check therefore only reliably detects clusters
+  in which no node uses `v2`.
+- If Cassandra uses authorization, the role that Polaris uses needs access to this table. A grant on
+  all keyspaces does not include it. Without access, Polaris logs a warning and skips the check. To
+  grant access:
+
+  ```sql
+  GRANT SELECT ON TABLE system_views.settings TO <role>;
+  ```
+
+Setting `polaris.persistence.nosql.cassandra.allow-unsafe-paxos-v1=true` allows Polaris to use `v1`.
+This is unsafe. Use it only to keep an existing deployment running until its cluster has been switched
+to `v2`. The variants named `..._without_linearizable_reads...` are always rejected, because they give
+up guarantees that Polaris relies on.
+
+With the default consistency levels, Polaris does not need `paxos_state_purging: repaired`. That
+setting is for clients that commit with a weaker consistency level than they use for Paxos. If you set
+`serial-consistency-level=SERIAL` and the keyspace is replicated to several data centers, also set
+`consistency-level=QUORUM`. If you enable `repaired` anyway, Paxos repairs must run regularly.
+`nodetool repair` includes them with `paxos_variant: v2`, but other repair tools may not. To disable
+`repaired` again, use `gc_grace`, never `legacy`.
+
+### Accord
+
+Cassandra 6.0 can run transactions with Accord instead of Paxos. Using Accord with Polaris is
+**experimental**: it was only tested with a preview version of Cassandra 6.0.
+
+Use Accord only if the keyspace is replicated to a single data center. Accord always needs a majority
+of all replicas, counted across **all** data centers, and does not support the `LOCAL_` consistency
+levels that Polaris uses by default. With passive replicas in another data center, commits could have
+to wait for that data center, and fail if it is unavailable.
+
+To use Accord:
+
+1. Change the consistency levels for all Polaris servers and the Admin Tool. Otherwise, requests fail
+   as soon as the tables use Accord:
+
+   ```properties
+   polaris.persistence.nosql.cassandra.consistency-level=QUORUM
+   polaris.persistence.nosql.cassandra.serial-consistency-level=SERIAL
+   ```
+
+2. Set `accord.enabled: true` in `cassandra.yaml` on all Cassandra nodes.
+3. Set `transactional_mode = 'full'` for both tables. Existing tables also have to be migrated, which
+   requires repairs. See [Onboarding to Accord](https://cassandra.apache.org/doc/6.0/cassandra/managing/operating/onboarding-to-accord.html).
+
+Polaris still requires `paxos_variant: v2`.
+
 ## Request timeout and consistency
 
 Use Polaris settings for the session-wide request timeout and the consistency levels applied to
@@ -84,14 +198,9 @@ phase of conditional mutations. Reference reads resolve unfinished Paxos proposa
 returning and are idempotent, allowing driver retries. Regular consistency supports
 `LOCAL_QUORUM`, `QUORUM`, and `ALL`; serial consistency supports `LOCAL_SERIAL` and `SERIAL`.
 Weaker regular levels are rejected because they do not ensure quorum overlap. All Polaris
-instances accessing a realm must use compatible consistency settings. Selecting `SERIAL` alone
-does not establish support for writers in multiple data centers.
-
-With the defaults, route all Polaris traffic for a realm to one active Cassandra data center.
-Other data centers can serve as passive replicas; moving traffic requires ensuring that they
-have caught up first. Independent `LOCAL_SERIAL` operations in different data centers do not
-provide a shared Paxos quorum, and asynchronous cross-data-center replication can expose a
-reference before the objects it points to arrive.
+instances must use compatible consistency settings. Selecting `SERIAL` alone does not establish
+support for writers in
+[multiple data centers](#one-active-data-center).
 
 Reference creation, updates, and deletion use lightweight transactions. Ordinary object writes
 and deletes are intended for immutable objects whose IDs are not reused. Mutable, versioned
@@ -165,10 +274,10 @@ the keyspace.
 The managed schema requires Apache Cassandra 5.0 or later and uses the Unified Compaction
 Strategy (UCS). Run schema initialization from exactly one administrative process at a time on
 Cassandra versions before 6.0; `CREATE TABLE IF NOT EXISTS` does not make concurrent DDL safe on
-those versions. Server startup also runs schema setup and creates missing tables. Finish schema
-initialization with one Admin Tool process before starting server replicas. When both tables
-already exist, startup validates the schema without issuing DDL, so server credentials do not
-need table-creation permissions.
+those versions. The server also runs schema setup when its readiness check or a request first opens the
+metastore, and then creates missing tables. Finish schema initialization with one Admin Tool process
+before starting server replicas. When both tables already exist, the server only validates the schema
+without issuing DDL, so server credentials do not need table-creation permissions.
 
 The following are the complete table definitions that Polaris creates. Replace `<keyspace>` with
 the configured keyspace name when running them manually.
@@ -206,9 +315,9 @@ setting can be appropriate when read latency dominates.
 
 ### Cassandra 4.x compatibility
 
-Cassandra 4.x does not provide UCS. To use the backend with Cassandra 4.x, create both tables
-yourself before running the Polaris Admin Tool, using the definitions above with the compaction
-clause replaced by:
+Cassandra 4.1 is the oldest version that supports the required [Paxos variant](#paxos-variant). It
+does not provide UCS. To use the backend with Cassandra 4.1, create both tables yourself before
+running the Polaris Admin Tool, using the definitions above with the compaction clause replaced by:
 
 ```sql
 WITH compaction = {'class': 'SizeTieredCompactionStrategy'};

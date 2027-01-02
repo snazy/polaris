@@ -246,8 +246,16 @@ class CassandraConfigurationTest {
     assertThat(configuration.authAuthorizationId()).isEmpty();
     assertThat(configuration.authProviderName()).isEqualTo("default");
     assertThat(configuration.driverOptions()).isEmpty();
+    assertThat(configuration.allowUnsafePaxosV1()).isFalse();
     assertThat(configuration.ddlTimeout()).isEqualTo(Duration.parse(DEFAULT_DDL_TIMEOUT));
     assertThat(configuration.dmlTimeout()).isEqualTo(Duration.parse(DEFAULT_DML_TIMEOUT));
+  }
+
+  @Test
+  void mapsAllowUnsafePaxosV1() {
+    assertThat(configuration(Map.of()).allowUnsafePaxosV1()).isFalse();
+    assertThat(configuration(Map.of("allow-unsafe-paxos-v1", "true")).allowUnsafePaxosV1())
+        .isTrue();
   }
 
   @Test

@@ -76,6 +76,11 @@ final class CassandraConstants {
 
   static final String EXPECTED_SUFFIX = "_expected";
 
+  static final String PAXOS_V1 = "v1";
+  static final String PAXOS_V2 = "v2";
+  static final String SELECT_PAXOS_VARIANT =
+      "SELECT value FROM system_views.settings WHERE name = 'paxos_variant'";
+
   // Keep the static DDL in site/content/in-dev/unreleased/metastores/nosql-cassandra.md in sync
   // with changes to either table schema.
   static final String CREATE_TABLE_OBJS =

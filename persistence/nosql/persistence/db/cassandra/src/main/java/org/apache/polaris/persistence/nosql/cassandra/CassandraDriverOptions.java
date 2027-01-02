@@ -23,6 +23,10 @@ import static com.datastax.oss.driver.api.core.config.TypedDriverOption.AUTH_PRO
 import static com.datastax.oss.driver.api.core.config.TypedDriverOption.AUTH_PROVIDER_USER_NAME;
 import static com.datastax.oss.driver.api.core.config.TypedDriverOption.CLOUD_SECURE_CONNECT_BUNDLE;
 import static com.datastax.oss.driver.api.core.config.TypedDriverOption.CONFIG_RELOAD_INTERVAL;
+import static com.datastax.oss.driver.api.core.config.TypedDriverOption.LOAD_BALANCING_DC_FAILOVER_ALLOW_FOR_LOCAL_CONSISTENCY_LEVELS;
+import static com.datastax.oss.driver.api.core.config.TypedDriverOption.LOAD_BALANCING_DC_FAILOVER_MAX_NODES_PER_REMOTE_DC;
+import static com.datastax.oss.driver.api.core.config.TypedDriverOption.LOAD_BALANCING_DC_FAILOVER_PREFERRED_REMOTE_DCS;
+import static com.datastax.oss.driver.api.core.config.TypedDriverOption.LOAD_BALANCING_POLICY_CLASS;
 import static com.datastax.oss.driver.api.core.config.TypedDriverOption.METRICS_FACTORY_CLASS;
 import static com.datastax.oss.driver.api.core.config.TypedDriverOption.METRICS_ID_GENERATOR_CLASS;
 import static com.datastax.oss.driver.api.core.config.TypedDriverOption.METRICS_ID_GENERATOR_PREFIX;
@@ -55,6 +59,18 @@ final class CassandraDriverOptions {
           METRICS_FACTORY_CLASS.getRawOption(),
           METRICS_ID_GENERATOR_CLASS.getRawOption(),
           METRICS_ID_GENERATOR_PREFIX.getRawOption());
+
+  /**
+   * Options that can make the driver send requests to nodes outside the local data center. The
+   * default load-balancing policy never does that unless data-center fail-over is configured.
+   */
+  private static final Set<DriverOption> REMOTE_DATA_CENTER_OPTIONS =
+      Set.of(
+          LOAD_BALANCING_POLICY_CLASS.getRawOption(),
+          LOAD_BALANCING_DC_FAILOVER_MAX_NODES_PER_REMOTE_DC.getRawOption(),
+          LOAD_BALANCING_DC_FAILOVER_ALLOW_FOR_LOCAL_CONSISTENCY_LEVELS.getRawOption(),
+          LOAD_BALANCING_DC_FAILOVER_PREFERRED_REMOTE_DCS.getRawOption());
+
   private static final Set<DriverOption> DRIVER_AUTH_OPTIONS =
       Set.of(
           AUTH_PROVIDER_CLASS.getRawOption(),
@@ -182,6 +198,11 @@ final class CassandraDriverOptions {
       if (POLARIS_MANAGED_OPTIONS.contains(option.getRawOption())) {
         throw new IllegalArgumentException(
             "Cassandra Java driver option '%s' is configured directly by Polaris.".formatted(path));
+      }
+      if (REMOTE_DATA_CENTER_OPTIONS.contains(option.getRawOption())) {
+        throw new IllegalArgumentException(
+            "Cassandra Java driver option '%s' is unsupported, because Polaris must not use more than one Cassandra data center."
+                .formatted(path));
       }
       if (option.getRawOption().equals(CONFIG_RELOAD_INTERVAL.getRawOption())) {
         throw new IllegalArgumentException(

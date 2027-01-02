@@ -47,6 +47,26 @@ class CassandraDriverOptionsTest {
         .withMessageContaining("configured directly by Polaris");
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "basic.load-balancing-policy.class",
+        "advanced.load-balancing-policy.dc-failover.max-nodes-per-remote-dc",
+        "advanced.load-balancing-policy.dc-failover.allow-for-local-consistency-levels",
+        "advanced.load-balancing-policy.dc-failover.preferred-remote-dcs",
+        "advanced-load-balancing-policy-dc-failover-max-nodes-per-remote-dc"
+      })
+  void rejectsDriverOptionsForRemoteDataCenters(String path) {
+    var configuration =
+        CassandraConfiguration.BuildableCassandraConfiguration.builder()
+            .driverOptions(Map.of(path, "1"))
+            .build();
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> CassandraSessionFactory.driverOptions(configuration))
+        .withMessageContaining(path)
+        .withMessageContaining("more than one Cassandra data center");
+  }
+
   @Test
   void allowsMetricHistogramTuning() {
     var configuration =

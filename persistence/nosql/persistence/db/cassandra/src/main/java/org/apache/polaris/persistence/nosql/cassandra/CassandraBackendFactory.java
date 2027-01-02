@@ -61,6 +61,7 @@ public class CassandraBackendFactory
         config.dmlTimeout(),
         config.consistencyLevel(),
         config.serialConsistencyLevel(),
+        config.allowUnsafePaxosV1(),
         true);
   }
 }
