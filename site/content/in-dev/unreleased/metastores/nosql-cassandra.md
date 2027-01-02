@@ -331,4 +331,26 @@ Then bootstrap the metastore with the Polaris Admin Tool. See the
 [Admin Tool]({{% ref "../admin-tool" %}}) documentation for the bootstrap command and other
 administrative operations.
 
-Realm deletion is not supported by this backend.
+## Regular maintenance
+
+The Polaris NoSQL backend requires regular maintenance to remove stale data. Run it once per day with
+the [Admin Tool]({{% ref "../admin-tool" %}}#running-nosql-maintenance), which needs the same
+Cassandra configuration as the server.
+
+Maintenance can run while Polaris is in use. It reads all rows of both tables, without a rate limit by
+default. If that puts too much load on the cluster, run it during off-peak hours or set
+`polaris.persistence.nosql.maintenance.object-scan-rate-limit-per-second`.
+
+Deleting data does not free disk space immediately. Cassandra removes deleted data when a compaction
+merges it with its deletion marker (tombstone). It keeps the tombstones for at least the table's
+`gc_grace_seconds`, 10 days by default. [Repair](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/repair.html)
+all Cassandra nodes at least once within that period, because deleted data can reappear otherwise.
+
+### Deleting a realm
+
+To delete a realm, run the Admin Tool's [`purge` command]({{% ref "../admin-tool" %}}#purging-realms-and-principal-credentials).
+This cannot be undone, and the name of a purged realm cannot be used again.
+
+The command only marks the realm for deletion, and Polaris servers stop serving it. The next maintenance
+run then deletes the data of the realm. If that run reports that the realm was not marked as purged, the
+following run tries again.
