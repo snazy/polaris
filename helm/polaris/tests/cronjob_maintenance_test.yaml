@@ -213,6 +213,29 @@ tests:
                 name: my-nosql-secret
                 key: connectionString
 
+  - it: should set Cassandra persistence environment variables
+    template: cronjob-maintenance.yaml
+    set:
+      persistence: { type: "nosql", nosql: { backend: "Cassandra", cassandra: { secret: { name: "polaris-cassandra", username: "user", password: "pass" } } } }
+      maintenance: { jobs: { nosql-maintenance: { enabled: true } } }
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: polaris.persistence.nosql.cassandra.auth.username
+            valueFrom:
+              secretKeyRef:
+                name: polaris-cassandra
+                key: user
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: polaris.persistence.nosql.cassandra.auth.password
+            valueFrom:
+              secretKeyRef:
+                name: polaris-cassandra
+                key: pass
+
   - it: should render extraEnv even when no database secret is configured
     template: cronjob-maintenance.yaml
     set:

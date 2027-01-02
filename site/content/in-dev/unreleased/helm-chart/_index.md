@@ -35,7 +35,7 @@ The chart is available in the [official Apache Polaris Helm repository](https://
 
 - **[Authentication]({{% relref "authentication" %}})**: Configuration guide for internal authentication (RSA/symmetric keys) and external authentication with OIDC identity providers.
 
-- **[Persistence]({{% relref "persistence" %}})**: Configuration guide for persistence backends, including PostgreSQL (JDBC) and MongoDB (NoSQL).
+- **[Persistence]({{% relref "persistence" %}})**: Configuration guide for persistence backends, including PostgreSQL (JDBC), MongoDB (NoSQL), and Cassandra (NoSQL).
 
 - **[Services & Networking]({{% relref "networking" %}})**: Configuration guide for Kubernetes services, Ingress, and Gateway API.
 

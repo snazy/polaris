@@ -148,14 +148,73 @@ tests:
       - matchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.type=nosql" }
       - matchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.backend=MongoDb" }
       - matchRegex: { path: 'data["application.properties"]', pattern: "quarkus.mongodb.database=polaris" }
+      - notMatchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.cassandra" }
 
-  - it: should configure nosql persistence with custom values
+  - it: should configure nosql persistence with a custom MongoDB database
+    set:
+      persistence: { type: "nosql", nosql: { database: "db1" } }
+    asserts:
+      - matchRegex: { path: 'data["application.properties"]', pattern: "quarkus.mongodb.database=db1" }
+
+  - it: should not configure the MongoDB database with another nosql backend
     set:
       persistence: { type: "nosql", nosql: { backend: "InMemory", database: "db1" } }
     asserts:
       - matchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.type=nosql" }
       - matchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.backend=InMemory" }
-      - matchRegex: { path: 'data["application.properties"]', pattern: "quarkus.mongodb.database=db1" }
+      - notMatchRegex: { path: 'data["application.properties"]', pattern: "quarkus.mongodb" }
+
+  - it: should configure nosql persistence with Cassandra
+    set:
+      persistence:
+        type: nosql
+        nosql:
+          backend: Cassandra
+          cassandra:
+            contactPoints: ["cassandra-1.example:9042", "cassandra-2.example:9042"]
+            localDatacenter: dc1
+            keyspace: ks1
+    asserts:
+      - matchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.backend=Cassandra" }
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.keyspace=ks1$" }
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.driver.basic.contact-points=cassandra-1.example:9042,cassandra-2.example:9042$" }
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.driver.basic.load-balancing-policy.local-datacenter=dc1$" }
+      - notMatchRegex: { path: 'data["application.properties"]', pattern: "quarkus.mongodb" }
+
+  - it: should not configure Cassandra contact points and data center by default
+    set:
+      persistence: { type: "nosql", nosql: { backend: "Cassandra" } }
+    asserts:
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.keyspace=polaris$" }
+      - notMatchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.cassandra.driver" }
+
+  - it: should prefer advancedConfig over the Cassandra values
+    set:
+      persistence:
+        type: nosql
+        nosql:
+          backend: Cassandra
+          cassandra:
+            contactPoints: ["cassandra-1.example:9042"]
+            localDatacenter: dc1
+            keyspace: ks1
+      advancedConfig:
+        polaris.persistence.nosql.cassandra:
+          keyspace: ks2
+          driver.basic:
+            contact-points: "cassandra-3.example:9042"
+            load-balancing-policy.local-datacenter: dc2
+    asserts:
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.keyspace=ks2$" }
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.driver.basic.contact-points=cassandra-3.example:9042$" }
+      - matchRegex: { path: 'data["application.properties"]', pattern: "(?m)^polaris.persistence.nosql.cassandra.driver.basic.load-balancing-policy.local-datacenter=dc2$" }
+
+  - it: should support values of a release that do not contain the Cassandra section
+    set:
+      persistence: { type: "nosql", nosql: { backend: "Cassandra", cassandra: null } }
+    asserts:
+      - matchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.backend=Cassandra" }
+      - notMatchRegex: { path: 'data["application.properties"]', pattern: "polaris.persistence.nosql.cassandra" }
 
   - it: should configure file-io
     set:

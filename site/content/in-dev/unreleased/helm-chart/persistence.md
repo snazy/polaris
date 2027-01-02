@@ -26,11 +26,12 @@ weight: 400
 This page describes how to configure persistence for Polaris when deploying with the Helm chart.
 For general information on persistence in Polaris, see the [Metastores]({{% ref "../metastores" %}}) page.
 
-Polaris supports three metastore implementations:
+Polaris supports these metastore implementations:
 
 - [In-Memory](#in-memory-metastore) - for testing only
 - [PostgreSQL (JDBC)](#postgresql-jdbc-metastore) - recommended for production
 - [MongoDB (NoSQL)](#mongodb-nosql-metastore) - ready to use
+- [Cassandra (NoSQL)](#cassandra-nosql-metastore) - beta
 
 {{< alert warning >}}
 The default `in-memory` metastore is **not suitable for production**. Data will be lost when pods restart, and you cannot run multiple replicas.
@@ -158,7 +159,7 @@ persistence:
 
 | Setting                                     | Default            | Description                                                                     |
 |---------------------------------------------|--------------------|---------------------------------------------------------------------------------|
-| `persistence.nosql.backend`                 | `MongoDb`          | The NoSQL backend type. Use `MongoDb` for production or `InMemory` for testing. |
+| `persistence.nosql.backend`                 | `MongoDb`          | The NoSQL backend type. Use `MongoDb` for a MongoDB database.                   |
 | `persistence.nosql.database`                | `polaris`          | The MongoDB database name to use.                                               |
 | `persistence.nosql.secret.name`             | `""`               | The name of the secret containing the connection string.                        |
 | `persistence.nosql.secret.connectionString` | `connectionString` | The key in the secret holding the MongoDB connection string.                    |
@@ -186,11 +187,124 @@ balancers and clients in front of Polaris well above it, so that clients receive
 
 See the [Quarkus MongoDB configuration reference](https://quarkus.io/guides/mongodb#configuration-reference) for all available options.
 
+## Cassandra (NoSQL) Metastore
+
+The Cassandra metastore stores all Polaris metadata in Apache Cassandra. It is currently in **beta**.
+
+### Prerequisites
+
+- A Cassandra cluster that meets the requirements described on the
+  [NoSQL Cassandra]({{% ref "../metastores/nosql-cassandra" %}}) page. In particular, all nodes must
+  be configured with `paxos_variant: v2`, and all Polaris instances must use the same data center.
+- Network connectivity from the Kubernetes cluster to all Cassandra nodes in that data center
+- An existing keyspace
+- Database credentials with appropriate permissions, if Cassandra uses authentication
+
+### Creating the Secret
+
+Create a Kubernetes secret containing the Cassandra credentials:
+
+```bash
+kubectl create secret generic polaris-cassandra \
+  --namespace polaris \
+  --from-literal=username=<db-username> \
+  --from-literal=password=<db-password>
+```
+
+### Configuring the Chart
+
+Configure the chart to use the NoSQL metastore with the `Cassandra` backend:
+
+```yaml
+persistence:
+  type: nosql
+  nosql:
+    backend: Cassandra
+    cassandra:
+      contactPoints:
+        - "cassandra-1.example:9042"
+        - "cassandra-2.example:9042"
+      localDatacenter: "dc1"
+      keyspace: "polaris"
+      secret:
+        name: "polaris-cassandra"
+        username: "username"  # Key in secret containing the username
+        password: "password"  # Key in secret containing the password
+```
+
+### Bootstrapping
+
+Create the keyspace and [bootstrap the realms]({{% relref "production#bootstrapping-realms" %}}) with the
+Admin Tool **before** installing the chart. Bootstrapping also creates the tables. Otherwise, several
+Polaris replicas could try to create them at the same time, which is not safe with Cassandra versions
+before 6.0.
+
+### Maintenance
+
+The settings above also apply to the maintenance jobs of the chart. Enable the `nosql-maintenance` job
+to remove stale data regularly:
+
+```yaml
+maintenance:
+  jobs:
+    nosql-maintenance:
+      enabled: true
+```
+
+### Advanced Cassandra Configuration
+
+Use the `advancedConfig` section for all other
+[Cassandra settings]({{% ref "../metastores/nosql-cassandra" %}}), including Java-driver options:
+
+```yaml
+advancedConfig:
+  polaris.persistence.nosql.cassandra.dml-timeout: "PT5S"
+  polaris.persistence.nosql.cassandra.driver.advanced.connection.connect-timeout: "10s"
+```
+
+### TLS
+
+To connect with TLS, create a secret with the CA certificate of the Cassandra nodes:
+
+```bash
+kubectl create secret generic polaris-cassandra-tls \
+  --namespace polaris \
+  --from-file=ca.crt=<path-to-ca-certificate>
+```
+
+Mount the secret, and refer to the certificate in a Quarkus TLS configuration. The maintenance jobs do
+not use the volumes of the server, so they need their own:
+
+```yaml
+advancedConfig:
+  polaris.persistence.nosql.cassandra.tls-configuration-name: cassandra
+  quarkus.tls.cassandra.trust-store.pem.certs: /etc/cassandra-tls/ca.crt
+
+extraVolumes:
+  - name: cassandra-tls
+    secret:
+      secretName: polaris-cassandra-tls
+extraVolumeMounts:
+  - name: cassandra-tls
+    mountPath: /etc/cassandra-tls
+    readOnly: true
+
+maintenance:
+  extraVolumes:
+    - name: cassandra-tls
+      secret:
+        secretName: polaris-cassandra-tls
+  extraVolumeMounts:
+    - name: cassandra-tls
+      mountPath: /etc/cassandra-tls
+      readOnly: true
+```
+
 ## Production Recommendations
 
 When deploying Polaris in production, consider the following recommendations:
 
-1. **Enable TLS/SSL**: Ensure database connections are encrypted. For PostgreSQL, add `?sslmode=require` to the JDBC URL. For MongoDB, use `tls=true` in the connection string.
+1. **Enable TLS/SSL**: Ensure database connections are encrypted. For PostgreSQL, add `?sslmode=require` to the JDBC URL. For MongoDB, use `tls=true` in the connection string. For Cassandra, see [TLS](#tls).
 
 2. **Use strong credentials**: Generate strong, unique passwords for database access and rotate them regularly.
 

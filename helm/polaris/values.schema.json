@@ -1131,11 +1131,11 @@
                     "type": "object",
                     "properties": {
                         "backend": {
-                            "description": "The NoSQL backend to use. Two built-in types are supported: MongoDb and InMemory. Only MongoDb is supported for production use.",
+                            "description": "The NoSQL backend to use, for example MongoDb, Cassandra (beta), or InMemory. InMemory is not suitable for production use.",
                             "type": "string"
                         },
                         "database": {
-                            "description": "The MongoDB database name to use.",
+                            "description": "The MongoDB database name to use. Only used with the MongoDb backend.",
                             "type": "string"
                         },
                         "secret": {
@@ -1148,6 +1148,43 @@
                                 "connectionString": {
                                     "description": "The secret key holding the MongoDB connection string.",
                                     "type": "string"
+                                }
+                            }
+                        },
+                        "cassandra": {
+                            "type": "object",
+                            "properties": {
+                                "contactPoints": {
+                                    "description": "The Cassandra nodes to connect to initially, in `host:port` form. All of them must be in the data center configured with `localDatacenter`.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                "localDatacenter": {
+                                    "description": "The name of the Cassandra data center that Polaris uses. All Polaris instances must use the same data center. Required if `contactPoints` is set.",
+                                    "type": "string"
+                                },
+                                "keyspace": {
+                                    "description": "The Cassandra keyspace to use. It must exist before Polaris connects.",
+                                    "type": "string"
+                                },
+                                "secret": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {
+                                            "description": "The secret name to pull the Cassandra credentials from.",
+                                            "type": "string"
+                                        },
+                                        "username": {
+                                            "description": "The secret key holding the Cassandra username.",
+                                            "type": "string"
+                                        },
+                                        "password": {
+                                            "description": "The secret key holding the Cassandra password.",
+                                            "type": "string"
+                                        }
+                                    }
                                 }
                             }
                         }

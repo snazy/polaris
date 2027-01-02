@@ -259,6 +259,10 @@ Prints database/persistence connection environment variables.
 {{- include "polaris.secretToEnv" (list .Values.persistence.relationalJdbc.secret "password" "quarkus.datasource.password") -}}
 {{- include "polaris.secretToEnv" (list .Values.persistence.relationalJdbc.secret "jdbcUrl" "quarkus.datasource.jdbc.url") -}}
 {{- include "polaris.secretToEnv" (list .Values.persistence.nosql.secret "connectionString" "quarkus.mongodb.connection-string") -}}
+{{- /* `cassandra` is missing when a release is upgraded with `--reuse-values` from a chart without it. */ -}}
+{{- $cassandraSecret := (.Values.persistence.nosql.cassandra).secret | default dict -}}
+{{- include "polaris.secretToEnv" (list $cassandraSecret "username" "polaris.persistence.nosql.cassandra.auth.username") -}}
+{{- include "polaris.secretToEnv" (list $cassandraSecret "password" "polaris.persistence.nosql.cassandra.auth.password") -}}
 {{- end -}}
 
 {{/*

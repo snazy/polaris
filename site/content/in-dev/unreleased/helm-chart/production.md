@@ -30,7 +30,7 @@ This guide provides instructions for configuring the Apache Polaris Helm chart f
 - A Kubernetes cluster (1.33+ recommended)
 - Helm 3.x or 4.x installed
 - `kubectl` configured to access your cluster
-- A PostgreSQL or MongoDB database
+- A PostgreSQL, MongoDB or Cassandra (beta) database
 
 ## Adding the Helm Repository
 
@@ -74,7 +74,7 @@ See the [Authentication]({{% relref "authentication" %}}) page for detailed conf
 
 By default, the Polaris Helm chart uses the `in-memory` metastore, which is not suitable for production. A persistent metastore must be configured to ensure data is not lost when pods restart.
 
-Polaris supports PostgreSQL (JDBC) and MongoDB (NoSQL) as production-ready metastores. See the [Persistence]({{% relref "persistence" %}}) page for detailed configuration instructions.
+Polaris supports PostgreSQL (JDBC) and MongoDB (NoSQL) as production-ready metastores. Cassandra (NoSQL) is available as a beta. See the [Persistence]({{% relref "persistence" %}}) page for detailed configuration instructions.
 
 ### Networking
 
@@ -196,7 +196,29 @@ kubectl run polaris-bootstrap \
   bootstrap -r polaris-realm1 -c polaris-realm1,root,$ROOT_PASSWORD
 ```
 
-Both commands above bootstrap a realm named `polaris-realm1` with root password: `$ROOT_PASSWORD`.
+Example for the NoSQL (Cassandra) metastore:
+
+```bash
+kubectl run polaris-bootstrap \
+  -n polaris \
+  --image=apache/polaris-admin-tool:latest \
+  --restart=Never \
+  --rm -it \
+  --env="polaris.persistence.type=nosql" \
+  --env="polaris.persistence.nosql.backend=Cassandra" \
+  --env="polaris.persistence.nosql.cassandra.keyspace=polaris" \
+  --env="polaris.persistence.nosql.cassandra.driver.basic.contact-points=cassandra-1.example:9042" \
+  --env="polaris.persistence.nosql.cassandra.driver.basic.load-balancing-policy.local-datacenter=dc1" \
+  --env="polaris.persistence.nosql.cassandra.auth.username=$(kubectl get secret polaris-cassandra -n polaris -o jsonpath='{.data.username}' | base64 --decode)" \
+  --env="polaris.persistence.nosql.cassandra.auth.password=$(kubectl get secret polaris-cassandra -n polaris -o jsonpath='{.data.password}' | base64 --decode)" \
+  -- \
+  bootstrap -r polaris-realm1 -c polaris-realm1,root,$ROOT_PASSWORD
+```
+
+If Cassandra requires TLS, the Admin Tool also needs the TLS settings and the CA certificate described in
+[Persistence]({{% relref "persistence#tls" %}}). `kubectl run` can mount the certificate with `--overrides`.
+
+The commands above bootstrap a realm named `polaris-realm1` with root password: `$ROOT_PASSWORD`.
 
 {{< alert warning >}}
 Replace `$ROOT_PASSWORD` with a strong, unique password for the root credentials.

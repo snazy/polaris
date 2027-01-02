@@ -962,11 +962,11 @@ persistence:
       jdbcUrl: jdbcUrl
   # The configuration for the NoSQL persistence manager.
   nosql:
-    # -- The NoSQL backend to use. Two built-in types are supported: MongoDb and InMemory.
-    # Only MongoDb is supported for production use.
+    # -- The NoSQL backend to use, for example MongoDb, Cassandra (beta), or InMemory.
+    # InMemory is not suitable for production use.
     # @section -- Persistence
     backend: MongoDb
-    # -- The MongoDB database name to use.
+    # -- The MongoDB database name to use. Only used with the MongoDb backend.
     # @section -- Persistence
     database: polaris
     # The secret to pull the MongoDB connection string from.
@@ -977,6 +977,33 @@ persistence:
       # -- The secret key holding the MongoDB connection string.
       # @section -- Persistence
       connectionString: connectionString
+    # The configuration for the Cassandra backend. Only used with the Cassandra backend.
+    cassandra:
+      # @schema item: string
+      # -- The Cassandra nodes to connect to initially, in `host:port` form. All of them must be in the
+      # data center configured with `localDatacenter`.
+      # @section -- Persistence
+      contactPoints: []
+      # - cassandra-1.example:9042
+      # - cassandra-2.example:9042
+      # -- The name of the Cassandra data center that Polaris uses. All Polaris instances must use the
+      # same data center. Required if `contactPoints` is set.
+      # @section -- Persistence
+      localDatacenter: ""
+      # -- The Cassandra keyspace to use. It must exist before Polaris connects.
+      # @section -- Persistence
+      keyspace: polaris
+      # The secret to pull the Cassandra credentials from.
+      secret:
+        # -- The secret name to pull the Cassandra credentials from.
+        # @section -- Persistence
+        name: ""
+        # -- The secret key holding the Cassandra username.
+        # @section -- Persistence
+        username: username
+        # -- The secret key holding the Cassandra password.
+        # @section -- Persistence
+        password: password
 
 # Polaris FileIO configuration.
 fileIo:

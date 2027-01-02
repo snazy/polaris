@@ -273,10 +273,16 @@ weight: 900
 | persistence.relationalJdbc.secret.username | string | `"username"` | The secret key holding the database username for authentication |
 | persistence.relationalJdbc.secret.password | string | `"password"` | The secret key holding the database password for authentication |
 | persistence.relationalJdbc.secret.jdbcUrl | string | `"jdbcUrl"` | The secret key holding the database JDBC connection URL |
-| persistence.nosql.backend | string | `"MongoDb"` | The NoSQL backend to use. Two built-in types are supported: MongoDb and InMemory. Only MongoDb is supported for production use. |
-| persistence.nosql.database | string | `"polaris"` | The MongoDB database name to use. |
+| persistence.nosql.backend | string | `"MongoDb"` | The NoSQL backend to use, for example MongoDb, Cassandra (beta), or InMemory. InMemory is not suitable for production use. |
+| persistence.nosql.database | string | `"polaris"` | The MongoDB database name to use. Only used with the MongoDb backend. |
 | persistence.nosql.secret.name | string | `""` | The secret name to pull the MongoDB connection string from. |
 | persistence.nosql.secret.connectionString | string | `"connectionString"` | The secret key holding the MongoDB connection string. |
+| persistence.nosql.cassandra.contactPoints | list | `[]` | The Cassandra nodes to connect to initially, in `host:port` form. All of them must be in the data center configured with `localDatacenter`. |
+| persistence.nosql.cassandra.localDatacenter | string | `""` | The name of the Cassandra data center that Polaris uses. All Polaris instances must use the same data center. Required if `contactPoints` is set. |
+| persistence.nosql.cassandra.keyspace | string | `"polaris"` | The Cassandra keyspace to use. It must exist before Polaris connects. |
+| persistence.nosql.cassandra.secret.name | string | `""` | The secret name to pull the Cassandra credentials from. |
+| persistence.nosql.cassandra.secret.username | string | `"username"` | The secret key holding the Cassandra username. |
+| persistence.nosql.cassandra.secret.password | string | `"password"` | The secret key holding the Cassandra password. |
 
 ### File IO
 

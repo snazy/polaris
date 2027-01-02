@@ -53,7 +53,22 @@ data:
     {{- $_ = set $map "polaris.persistence.type" .Values.persistence.type -}}
     {{- if eq .Values.persistence.type "nosql" -}}
     {{- $_ = set $map "polaris.persistence.nosql.backend" .Values.persistence.nosql.backend -}}
+    {{- $nosqlBackend := tpl .Values.persistence.nosql.backend . -}}
+    {{- if eq $nosqlBackend "MongoDb" -}}
     {{- $_ = set $map "quarkus.mongodb.database" .Values.persistence.nosql.database -}}
+    {{- end -}}
+    {{- if eq $nosqlBackend "Cassandra" -}}
+    {{- $cassandra := .Values.persistence.nosql.cassandra | default dict -}}
+    {{- if $cassandra.keyspace -}}
+    {{- $_ = set $map "polaris.persistence.nosql.cassandra.keyspace" $cassandra.keyspace -}}
+    {{- end -}}
+    {{- if $cassandra.contactPoints -}}
+    {{- $_ = set $map "polaris.persistence.nosql.cassandra.driver.basic.contact-points" (join "," $cassandra.contactPoints) -}}
+    {{- end -}}
+    {{- if $cassandra.localDatacenter -}}
+    {{- $_ = set $map "polaris.persistence.nosql.cassandra.driver.basic.load-balancing-policy.local-datacenter" $cassandra.localDatacenter -}}
+    {{- end -}}
+    {{- end -}}
     {{- end -}}
     {{- if eq .Values.persistence.type "relational-jdbc" -}}
     {{- range $name, $value := .Values.persistence.relationalJdbc.additionalProperties -}}
